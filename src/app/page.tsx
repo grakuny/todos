@@ -28,7 +28,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [useSupabase] = useState(() => isSupabaseConfigured());
 
-  const mapRowToItem = useCallback((row: TodoRow): TodoItem => ({
+  const mapRowToItem = useCallback((row: Pick<TodoRow, "id" | "text" | "done">): TodoItem => ({
     id: row.id,
     text: row.text,
     done: row.done,
