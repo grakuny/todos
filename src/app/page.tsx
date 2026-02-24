@@ -10,6 +10,8 @@ import {
   ChevronDown,
   Loader2,
   AlertCircle,
+  MessageCircle,
+  ChevronRight,
 } from "lucide-react";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import type { TodoRow } from "@/types/database";
@@ -20,6 +22,12 @@ type TodoItem = {
   done: boolean;
 };
 
+type CommentItem = {
+  id: string;
+  text: string;
+  created_at: string;
+};
+
 export default function Home() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [input, setInput] = useState("");
@@ -27,6 +35,9 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [useSupabase] = useState(() => isSupabaseConfigured());
+  const [commentsByTodoId, setCommentsByTodoId] = useState<Record<string, CommentItem[]>>({});
+  const [expandedTodoId, setExpandedTodoId] = useState<string | null>(null);
+  const [commentInput, setCommentInput] = useState("");
 
   const mapRowToItem = useCallback((row: Pick<TodoRow, "id" | "text" | "done">): TodoItem => ({
     id: row.id,
@@ -56,9 +67,34 @@ export default function Home() {
     }
   }, [useSupabase, mapRowToItem]);
 
+  const fetchComments = useCallback(async () => {
+    if (!useSupabase) return;
+    try {
+      const supabase = createClient();
+      const { data, error: fetchError } = await supabase
+        .from("comments")
+        .select("id, todo_id, text, created_at")
+        .order("created_at", { ascending: true });
+      if (fetchError) throw fetchError;
+      const byTodo: Record<string, CommentItem[]> = {};
+      for (const row of data ?? []) {
+        const item: CommentItem = { id: row.id, text: row.text, created_at: row.created_at };
+        if (!byTodo[row.todo_id]) byTodo[row.todo_id] = [];
+        byTodo[row.todo_id].push(item);
+      }
+      setCommentsByTodoId(byTodo);
+    } catch {
+      setCommentsByTodoId({});
+    }
+  }, [useSupabase]);
+
   useEffect(() => {
     fetchTodos();
   }, [fetchTodos]);
+
+  useEffect(() => {
+    if (useSupabase && todos.length > 0) fetchComments();
+  }, [useSupabase, todos.length, fetchComments]);
 
   const addTodo = async () => {
     const trimmed = input.trim();
@@ -119,6 +155,12 @@ export default function Home() {
       setError(null);
       const prev = todos.filter((t) => t.id !== id);
       setTodos(prev);
+      setCommentsByTodoId((c) => {
+        const next = { ...c };
+        delete next[id];
+        return next;
+      });
+      if (expandedTodoId === id) setExpandedTodoId(null);
       try {
         const supabase = createClient();
         const { error: deleteError } = await supabase
@@ -133,6 +175,36 @@ export default function Home() {
       return;
     }
     setTodos((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const addComment = async (todoId: string) => {
+    const trimmed = commentInput.trim();
+    if (!trimmed || !useSupabase) return;
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { data, error: insertError } = await supabase
+        .from("comments")
+        .insert({ todo_id: todoId, text: trimmed })
+        .select("id, text, created_at")
+        .single();
+      if (insertError) throw insertError;
+      if (data) {
+        const item: CommentItem = { id: data.id, text: data.text, created_at: data.created_at };
+        setCommentsByTodoId((prev) => ({
+          ...prev,
+          [todoId]: [...(prev[todoId] ?? []), item],
+        }));
+        setCommentInput("");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "댓글 추가에 실패했어요.");
+    }
+  };
+
+  const openComments = (todoId: string) => {
+    setExpandedTodoId((id) => (id === todoId ? null : todoId));
+    setCommentInput("");
   };
 
   const filtered =
@@ -243,40 +315,98 @@ export default function Home() {
             </div>
           ) : (
             <ul className="flex flex-col gap-1">
-              {filtered.map((todo) => (
-                <li
-                  key={todo.id}
-                  className="group flex items-center gap-3 px-4 py-3 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--card-hover)] transition-colors"
-                >
-                  <button
-                    onClick={() => toggleTodo(todo.id)}
-                    className="shrink-0 text-[var(--muted)] hover:text-[var(--success)] transition-colors"
-                    aria-label={todo.done ? "완료 취소" : "완료"}
+              {filtered.map((todo) => {
+                const comments = commentsByTodoId[todo.id] ?? [];
+                const isExpanded = expandedTodoId === todo.id;
+                return (
+                  <li
+                    key={todo.id}
+                    className="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden"
                   >
-                    {todo.done ? (
-                      <Check className="w-5 h-5 text-[var(--success)]" />
-                    ) : (
-                      <Circle className="w-5 h-5" />
+                    <div className="group flex items-center gap-3 px-4 py-3 hover:bg-[var(--card-hover)] transition-colors">
+                      <button
+                        onClick={() => toggleTodo(todo.id)}
+                        className="shrink-0 text-[var(--muted)] hover:text-[var(--success)] transition-colors"
+                        aria-label={todo.done ? "완료 취소" : "완료"}
+                      >
+                        {todo.done ? (
+                          <Check className="w-5 h-5 text-[var(--success)]" />
+                        ) : (
+                          <Circle className="w-5 h-5" />
+                        )}
+                      </button>
+                      <span
+                        className={`flex-1 text-sm ${
+                          todo.done
+                            ? "text-[var(--muted)] line-through"
+                            : "text-[var(--foreground)]"
+                        }`}
+                      >
+                        {todo.text}
+                      </span>
+                      <button
+                        onClick={() => openComments(todo.id)}
+                        className={`shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-sm transition-colors ${
+                          isExpanded
+                            ? "bg-[var(--accent)]/15 text-[var(--accent)]"
+                            : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                        }`}
+                        aria-label="댓글"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>{comments.length}</span>
+                        <ChevronRight
+                          className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                        />
+                      </button>
+                      <button
+                        onClick={() => removeTodo(todo.id)}
+                        className="shrink-0 p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--card)] transition-colors opacity-0 group-hover:opacity-100 sm:opacity-100"
+                        aria-label="삭제"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {isExpanded && (
+                      <div className="border-t border-[var(--border)] px-4 py-3 bg-[var(--card)]/50">
+                        <ul className="mb-3 space-y-2 max-h-40 overflow-y-auto">
+                          {comments.length === 0 ? (
+                            <li className="text-sm text-[var(--muted)]">아직 댓글이 없어요.</li>
+                          ) : (
+                            comments.map((c) => (
+                              <li
+                                key={c.id}
+                                className="text-sm text-[var(--foreground)] py-1.5 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)]"
+                              >
+                                {c.text}
+                              </li>
+                            ))
+                          )}
+                        </ul>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={expandedTodoId === todo.id ? commentInput : ""}
+                            onChange={(e) => setCommentInput(e.target.value)}
+                            onKeyDown={(e) =>
+                              e.key === "Enter" && addComment(todo.id)
+                            }
+                            placeholder="댓글 입력..."
+                            className="flex-1 px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                          />
+                          <button
+                            onClick={() => addComment(todo.id)}
+                            disabled={!commentInput.trim()}
+                            className="shrink-0 px-3 py-2 rounded-lg bg-[var(--accent)] text-white text-sm hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors"
+                          >
+                            추가
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </button>
-                  <span
-                    className={`flex-1 text-sm ${
-                      todo.done
-                        ? "text-[var(--muted)] line-through"
-                        : "text-[var(--foreground)]"
-                    }`}
-                  >
-                    {todo.text}
-                  </span>
-                  <button
-                    onClick={() => removeTodo(todo.id)}
-                    className="shrink-0 p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--card)] transition-colors opacity-0 group-hover:opacity-100 sm:opacity-100"
-                    aria-label="삭제"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

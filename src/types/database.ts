@@ -23,3 +23,21 @@ export type TodoUpdate = {
   done?: boolean;
   updated_at?: string;
 };
+
+/**
+ * Supabase comments 테이블 타입
+ * supabase/migrations/002_create_comments.sql 스키마와 일치
+ */
+export type CommentRow = {
+  id: string;
+  todo_id: string;
+  text: string;
+  created_at: string;
+};
+
+export type CommentInsert = {
+  id?: string;
+  todo_id: string;
+  text: string;
+  created_at?: string;
+};
