@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Check,
   Circle,
@@ -8,7 +8,11 @@ import {
   Trash2,
   ListTodo,
   ChevronDown,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import type { TodoRow } from "@/types/database";
 
 type TodoItem = {
   id: string;
@@ -20,10 +24,62 @@ export default function Home() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [input, setInput] = useState("");
   const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [useSupabase] = useState(() => isSupabaseConfigured());
 
-  const addTodo = () => {
+  const mapRowToItem = useCallback((row: TodoRow): TodoItem => ({
+    id: row.id,
+    text: row.text,
+    done: row.done,
+  }), []);
+
+  const fetchTodos = useCallback(async () => {
+    if (!useSupabase) {
+      setLoading(false);
+      return;
+    }
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { data, error: fetchError } = await supabase
+        .from("todos")
+        .select("id, text, done, created_at")
+        .order("created_at", { ascending: false });
+      if (fetchError) throw fetchError;
+      setTodos((data ?? []).map(mapRowToItem));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "할 일을 불러오지 못했어요.");
+      setTodos([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [useSupabase, mapRowToItem]);
+
+  useEffect(() => {
+    fetchTodos();
+  }, [fetchTodos]);
+
+  const addTodo = async () => {
     const trimmed = input.trim();
     if (!trimmed) return;
+    if (useSupabase) {
+      setError(null);
+      try {
+        const supabase = createClient();
+        const { data, error: insertError } = await supabase
+          .from("todos")
+          .insert({ text: trimmed, done: false })
+          .select("id, text, done")
+          .single();
+        if (insertError) throw insertError;
+        if (data) setTodos((prev) => [mapRowToItem(data), ...prev]);
+        setInput("");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "추가에 실패했어요.");
+      }
+      return;
+    }
     setTodos((prev) => [
       ...prev,
       { id: crypto.randomUUID(), text: trimmed, done: false },
@@ -31,13 +87,51 @@ export default function Home() {
     setInput("");
   };
 
-  const toggleTodo = (id: string) => {
+  const toggleTodo = async (id: string) => {
+    if (useSupabase) {
+      setError(null);
+      const next = !todos.find((t) => t.id === id)?.done;
+      setTodos((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, done: next } : t))
+      );
+      try {
+        const supabase = createClient();
+        const { error: updateError } = await supabase
+          .from("todos")
+          .update({ done: next })
+          .eq("id", id);
+        if (updateError) throw updateError;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "상태 변경에 실패했어요.");
+        setTodos((prev) =>
+          prev.map((t) => (t.id === id ? { ...t, done: !next } : t))
+        );
+      }
+      return;
+    }
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t))
     );
   };
 
-  const removeTodo = (id: string) => {
+  const removeTodo = async (id: string) => {
+    if (useSupabase) {
+      setError(null);
+      const prev = todos.filter((t) => t.id !== id);
+      setTodos(prev);
+      try {
+        const supabase = createClient();
+        const { error: deleteError } = await supabase
+          .from("todos")
+          .delete()
+          .eq("id", id);
+        if (deleteError) throw deleteError;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "삭제에 실패했어요.");
+        setTodos(todos);
+      }
+      return;
+    }
     setTodos((prev) => prev.filter((t) => t.id !== id));
   };
 
@@ -50,10 +144,27 @@ export default function Home() {
 
   const activeCount = todos.filter((t) => !t.done).length;
 
+  if (!useSupabase) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center py-12 px-4">
+        <div className="max-w-md text-center space-y-4">
+          <AlertCircle className="w-12 h-12 text-[var(--muted)] mx-auto" />
+          <h2 className="text-lg font-medium text-[var(--foreground)]">
+            Supabase 연결이 필요해요
+          </h2>
+          <p className="text-sm text-[var(--muted)]">
+            <code className="bg-[var(--card)] px-1.5 py-0.5 rounded text-[var(--foreground)]">.env.local</code>에
+            NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY를 설정한 뒤
+            Supabase SQL Editor에서 <code className="bg-[var(--card)] px-1.5 py-0.5 rounded">supabase/migrations/001_create_todos.sql</code>을 실행하세요.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col items-center py-12 px-4">
       <div className="w-full max-w-lg flex flex-col gap-8">
-        {/* 헤더 */}
         <header className="flex flex-col items-center gap-3">
           <div className="flex items-center gap-2 text-[var(--accent)]">
             <ListTodo className="w-8 h-8" strokeWidth={1.8} />
@@ -64,7 +175,13 @@ export default function Home() {
           </p>
         </header>
 
-        {/* 입력 */}
+        {error && (
+          <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--card)] border border-[var(--danger)]/50 text-[var(--danger)] text-sm">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {error}
+          </div>
+        )}
+
         <div className="flex gap-2">
           <input
             type="text"
@@ -76,15 +193,21 @@ export default function Home() {
           />
           <button
             onClick={addTodo}
-            className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors shrink-0"
+            disabled={loading}
+            className="flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] transition-colors shrink-0 disabled:opacity-50"
             aria-label="추가"
           >
-            <Plus className="w-5 h-5" />
-            <span className="hidden sm:inline text-sm font-medium">추가</span>
+            {loading ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <>
+                <Plus className="w-5 h-5" />
+                <span className="hidden sm:inline text-sm font-medium">추가</span>
+              </>
+            )}
           </button>
         </div>
 
-        {/* 필터 */}
         <div className="flex items-center gap-2 text-sm">
           <span className="text-[var(--muted)] flex items-center gap-1">
             <ChevronDown className="w-4 h-4" />
@@ -107,9 +230,12 @@ export default function Home() {
           </div>
         </div>
 
-        {/* 목록 */}
         <section className="flex flex-col gap-1">
-          {filtered.length === 0 ? (
+          {loading ? (
+            <div className="py-12 flex justify-center text-[var(--muted)]">
+              <Loader2 className="w-8 h-8 animate-spin" />
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="py-12 text-center text-[var(--muted)] text-sm rounded-xl border border-dashed border-[var(--border)]">
               {todos.length === 0
                 ? "아직 할 일이 없어요. 위에서 추가해 보세요."
@@ -155,7 +281,6 @@ export default function Home() {
           )}
         </section>
 
-        {/* 카운트 */}
         {todos.length > 0 && (
           <p className="text-center text-[var(--muted)] text-sm">
             남은 할 일 <span className="font-medium text-[var(--foreground)]">{activeCount}</span>개

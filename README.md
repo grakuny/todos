@@ -1,11 +1,23 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## PowerShell에서 npm 오류가 날 때
+
+실행 정책 오류(`스크립트를 실행할 수 없으므로`)가 나면 **`npm` 대신 `npm.cmd`**를 사용하세요:
+
+```powershell
+npm.cmd install
+npm.cmd run dev
+```
+
+또는 프로젝트 폴더에서 **`dev.cmd`** 더블클릭 또는 터미널에서 `.\dev.cmd` 실행.
+
 ## Getting Started
 
 First, run the development server:
 
 ```bash
 npm run dev
+# PowerShell 실행 정책 오류 시: npm.cmd run dev
 # or
 yarn dev
 # or
@@ -15,6 +27,17 @@ bun dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+
+## Supabase 연동
+
+1. [Supabase](https://supabase.com)에서 프로젝트 생성 후, **Settings → API**에서 URL과 anon key 확인.
+2. 프로젝트 루트에 `.env.local` 생성 후 아래 추가:
+   ```
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+   ```
+3. Supabase 대시보드 **SQL Editor**에서 `supabase/migrations/001_create_todos.sql` 내용 전체 실행.
+4. `npm.cmd install` 후 `npm.cmd run dev`로 앱 실행. 할 일이 DB에 저장됩니다.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
